@@ -144,3 +144,40 @@ default:
 | travelTools | folders a worker takes from its home when its own differ, mirrored at the same path (such as a compiler installed from an unreleased build); setup-worker.ps1 -Tools gives the worker's user those folders | none |
 | travelCheckouts | on a worker, for testing two machines on one computer: where its checkouts go instead of the homes' paths | none |
 | travelStale | seconds without a heartbeat before the other side of a travelled job counts as gone | 90 |
+
+## Linux
+
+    lock/heavy.sh [--exclusive] [--name TEXT] [--estimate 90s, 10m or 2h] [--thread TITLE] COMMAND [ARGUMENTS...]
+    lock/heavy.sh --detach [--log FILE] [the same options] COMMAND [ARGUMENTS...]
+    lock/heavy.sh --status
+
+heavy.sh (heavy.py, Python 3) is this lock for a Linux machine: the same options, line order, estimates, holds,
+pages and history, and no travel. A Linux machine has a queue of its own and its jobs stay on it (`--local` and
+`--travel` change nothing). What differs:
+
+- **The command:** one argument after the options is a shell command line, run by `bash -c` (`"make -j32 && make
+  test"`); several are a program and its arguments, run as they are.
+- **The slot** is an flock on `ROOT/slot.lock`, which the kernel frees when its holder dies. The job runs in its
+  lock's process group, so a signal to the group reaches both; a SIGTERM or SIGHUP to the lock alone is passed on to
+  the job's processes, and what is left of them 10 s later is killed. A lock killed outright ends its job's first
+  process (PR_SET_PDEATHSIG).
+- **Waiting:** the first in line looks at the slot twice a second, the others at the line every 2 s.
+- **Detached jobs:** `--detach` runs the job in a systemd user scope of its own (`heavy-ID.scope`) where the user
+  manager runs, else in a new session, so whatever ends the caller leaves it running: the Claude desktop app runs
+  every session, and all they start, in its own scope, which ends with the app. A scope also keeps what the job
+  leaves running, such as a compile server. Without lingering (`loginctl enable-linger`), a logout ends it. The
+  job's environment leaves secrets out, as a travelling job's does on Windows.
+- **Who started a job:** `--thread TITLE`, else `HEAVY_QUEUE_THREAD`, else the title of the Claude desktop app's
+  session that started it (`CLAUDE_CODE_HOST_SESSION_ID`, from the app's records under `~/.config/Claude*`), else
+  its folder. `--shown`, `--watch` and the Stop hook (claude\README.md) are heavy.cmd's alone for now.
+- **Files:** a waiter's record is `ROOT/queue/NANOSECONDS-PID-eSECONDS[-p].json`, the holder's `ROOT/holder.json`, a
+  detached job's `ROOT/detached/ID.json` until it starts; status.html, status.md, status.json and history.tsv are
+  heavy.cmd's.
+- **The board:** with `ROOT/publish.txt`, `heavy.py --publish` posts status.json after every change, as
+  machine\publish.ps1 does. There is no machine gate: the board shows the machine without buttons, and its own
+  hold file decides.
+- **Config:** config.json as on Windows, with the settings that apply: root (default `~/.local/state/heavy-queue`),
+  machine (default the host name), holdFile, quietFlag, heldVariable, title, idleLoad, idleSeconds, computer,
+  shortestFirst, unknownEstimate, priorityPaths and priorityPattern (which ignores case, as on Windows).
+- **Checks:** `python3 lock/test_heavy.py` runs the lock's checks against a data folder of its own and ends with
+  `ALL PASSED` (about 40 s).
