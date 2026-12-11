@@ -122,11 +122,11 @@ function Queue-Order
 
 function Show-Status
 {
-  $text = if (Test-Path $holderFile) { (Get-Content -Raw $holderFile -ErrorAction SilentlyContinue).Trim() } else { '' }
+  $text = if (Test-Path $holderFile) { ((Get-Content -Raw $holderFile -ErrorAction SilentlyContinue) + '').Trim() } else { '' }
   if ($text -match '^pid (\d+)' -and (Alive ([int]$matches[1]))) { 'holder: ' + $text } else { 'holder: none' }
   $waiting = @(Queue-Order)
   'waiting: ' + $waiting.Count
-  foreach ($w in $waiting) { '  ' + (Get-Content -Raw $w.File.FullName -ErrorAction SilentlyContinue).Trim() }
+  foreach ($w in $waiting) { '  ' + ((Get-Content -Raw $w.File.FullName -ErrorAction SilentlyContinue) + '').Trim() }
 }
 
 # status.html: the holder, the queue and the last 200 finished jobs (history.tsv), written again on
@@ -843,7 +843,7 @@ try
         if ($who -ne $machine) { $mutex.ReleaseMutex(); Signal-Change; $held = $false; $elsewhere = $who; break }
       }
       if ($held) { break }
-      $holder = if (Test-Path $holderFile) { (Get-Content -Raw $holderFile -ErrorAction SilentlyContinue).Trim() } else { '' }
+      $holder = if (Test-Path $holderFile) { ((Get-Content -Raw $holderFile -ErrorAction SilentlyContinue) + '').Trim() } else { '' }
       $now = "heavy: waiting ($why). holder: $holder"
       if ($now -ne $said) { [Console]::Error.WriteLine($now); $said = $now }
       # (the first in line waited on the slot above; the others sleep until the line changes)
