@@ -41,6 +41,9 @@ a Claude Code session an hour after its last turn and ends every process the ses
   PASSWORD, ... stays out) and the thread title.
 - **How:** WMI starts lock\detached.ps1 (Win32_Process.Create), so its parent is WMI's service and it is
   in no job object of the caller's. The job file it reads (`ROOT\detached\ID.json`) is removed once read.
+- **Dispatcher log:** `ROOT\dispatcher.log` has a line for each dispatcher's start, each job it gives a
+  process, and why it ended: no detached job left (with the line it saw), an error (with its line), or
+  `ended without a reason` when it was stopped from outside. Moved to `dispatcher.log.old` past 1 MB.
 - **Not inside a heavy job:** `--detach` there is refused (exit 2), as the job would run without the slot
   once its parent ended.
 
