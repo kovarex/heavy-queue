@@ -514,39 +514,71 @@ function Start-Detached([string]$jobFile, [string]$folder)
 
 if ($line -eq '--dispatch')
 {
+  # ROOT\dispatcher.log: when each dispatcher started and why it ended (no detached job left, with the line it
+  # saw; an error, with its line; or nothing said, stopped from outside), since one ended at 03:27 on
+  # 2026-12-20 with 18 detached jobs waiting and nothing told why. Moved to .old past 1 MB.
+  $dispatchLog = Join-Path $root 'dispatcher.log'
+  function Dispatch-Log([string]$text)
+  {
+    try
+    {
+      if ((Test-Path -LiteralPath $dispatchLog) -and (Get-Item -LiteralPath $dispatchLog).Length -gt 1MB) { Move-Item -Force -LiteralPath $dispatchLog -Destination "$dispatchLog.old" }
+      [IO.File]::AppendAllText($dispatchLog, "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss.fff') pid ${PID}: $text`r`n", (New-Object System.Text.UTF8Encoding($false)))
+    }
+    catch { }
+  }
+  function Line-Text($order) { return (@($order | ForEach-Object { $_.File.Name }) -join ', ') }
   $single = New-Object System.Threading.Mutex($false, "$mutexName-dispatcher")
   $mine = $false
   try { $mine = $single.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $mine = $true }
   if (-not $mine) { exit 0 }
-  $wake = New-Object System.Threading.EventWaitHandle($false, [System.Threading.EventResetMode]::ManualReset, "$mutexName-changed")
-  $started = @{}
-  while ($true)
+  Dispatch-Log 'started'
+  $said = $false
+  try
   {
-    $order = @(Queue-Order)
-    if (-not @($order | Where-Object { $_.Data }).Count) { break }
-    for ($i = 0; $i -lt [Math]::Min($order.Count, $liveWaiters); $i++)
+    $wake = New-Object System.Threading.EventWaitHandle($false, [System.Threading.EventResetMode]::ManualReset, "$mutexName-changed")
+    $started = @{}
+    while ($true)
     {
-      $q = $order[$i]
-      if (-not $q.Data) { continue }
-      if ($started[$q.Id] -and ((Get-Date) - $started[$q.Id]).TotalSeconds -lt 60) { continue }
-      $jobFile = Join-Path $root "detached\$($q.JobId).json"
-      try
+      $order = @(Queue-Order)
+      if (-not @($order | Where-Object { $_.Data }).Count) { Dispatch-Log "no detached job waiting; the line: $(Line-Text $order)"; break }
+      for ($i = 0; $i -lt [Math]::Min($order.Count, $liveWaiters); $i++)
       {
-        $job = Get-Content -Raw -LiteralPath $jobFile | ConvertFrom-Json
-        # (it keeps its place: queued at the same time; its process removes this file once its own is there)
-        $job.env | Add-Member -NotePropertyName HEAVY_QUEUE_SINCE -NotePropertyValue $q.Ticks.TrimStart('0') -Force
-        $job.env | Add-Member -NotePropertyName HEAVY_QUEUE_ENTRY -NotePropertyValue $q.File.FullName -Force
-        Write-Shared $jobFile ($job | ConvertTo-Json -Depth 3 -Compress)
-        $made = Start-Detached $jobFile $job.cwd
-        if ($made.ReturnValue -eq 0) { $started[$q.Id] = Get-Date }
+        $q = $order[$i]
+        if (-not $q.Data) { continue }
+        if ($started[$q.Id] -and ((Get-Date) - $started[$q.Id]).TotalSeconds -lt 60) { continue }
+        $jobFile = Join-Path $root "detached\$($q.JobId).json"
+        try
+        {
+          $job = Get-Content -Raw -LiteralPath $jobFile | ConvertFrom-Json
+          # (it keeps its place: queued at the same time; its process removes this file once its own is there)
+          $job.env | Add-Member -NotePropertyName HEAVY_QUEUE_SINCE -NotePropertyValue $q.Ticks.TrimStart('0') -Force
+          $job.env | Add-Member -NotePropertyName HEAVY_QUEUE_ENTRY -NotePropertyValue $q.File.FullName -Force
+          Write-Shared $jobFile ($job | ConvertTo-Json -Depth 3 -Compress)
+          $made = Start-Detached $jobFile $job.cwd
+          if ($made.ReturnValue -eq 0) { $started[$q.Id] = Get-Date; Dispatch-Log "gave $($q.JobId) a process (pid $($made.ProcessId))" } else { Dispatch-Log "could not start $($q.JobId): Win32_Process.Create returned $($made.ReturnValue)" }
+        }
+        catch { }
       }
-      catch { }
+      [void]$wake.WaitOne(20000)
     }
-    [void]$wake.WaitOne(20000)
+    $single.ReleaseMutex()
+    # (a job queued as this one decided to end: started by the next look, as the line still has it)
+    $order = @(Queue-Order)
+    if (@($order | Where-Object { $_.Data }).Count) { Dispatch-Log "a detached job came as it ended: starting a new dispatcher; the line: $(Line-Text $order)"; Ensure-Dispatcher }
+    Dispatch-Log 'ended'
+    $said = $true
   }
-  $single.ReleaseMutex()
-  # (a job queued as this one decided to end: started by the next look, as the line still has it)
-  if (@(Queue-Order | Where-Object { $_.Data }).Count) { Ensure-Dispatcher }
+  catch
+  {
+    Dispatch-Log "ended by an error at line $($_.InvocationInfo.ScriptLineNumber) ($($_.InvocationInfo.Line.Trim())): $($_.Exception.GetType().FullName): $($_.Exception.Message)"
+    $said = $true
+    throw
+  }
+  finally
+  {
+    if (-not $said) { Dispatch-Log 'ended without a reason: stopped from outside (Ctrl+C, the console closed), or a break or continue past the loop' }
+  }
   exit 0
 }
 # --help, -h, /? or any option this lock does not know: the usage, never a job (three threads queued "--help"
